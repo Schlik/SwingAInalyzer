@@ -2,6 +2,46 @@
 
 A Python project scaffold for capturing golf swings, analyzing movement, and storing recordings and results.
 
+## Development progress
+
+**1 of 20 tasks complete.** The GoPro USB connection is verified. The next task is to display the live video feed.
+
+### Phase 1 — Camera integration
+
+- [x] Connect to GoPro
+   -- python3 -m app.capture.gopro --serial-suffix 297
+- [ ] Display live video feed
+- [ ] Measure FPS and latency
+- [ ] Record and replay video
+
+### Phase 2 — Swing capture
+
+- [ ] Implement rolling frame buffer
+- [ ] Detect swing initiation
+- [ ] Automatically save individual swings
+- [ ] Create practice sessions
+
+### Phase 3 — Biomechanics
+
+- [ ] Implement skeletal tracking
+- [ ] Calculate joint angles
+- [ ] Identify swing phases
+- [ ] Generate annotated replay
+
+### Phase 4 — Dashboard
+
+- [ ] Frame-by-frame playback
+- [ ] Slow-motion review
+- [ ] Swing comparison
+- [ ] Historical metrics
+
+### Phase 5 — Advanced analysis
+
+- [ ] Golf club tracking
+- [ ] Personalized swing feedback
+- [ ] Professional swing comparisons
+- [ ] Dual-camera synchronization
+
 ## Run locally
 
 From the repository root, start the development server with Python 3.
