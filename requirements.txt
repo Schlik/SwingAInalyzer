@@ -1,1 +1,3 @@
-# The scaffold uses the Python standard library.
+mediapipe
+numpy
+opencv-contrib-python

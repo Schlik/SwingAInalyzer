@@ -56,7 +56,30 @@ In another terminal, check that the server is running.
 curl http://127.0.0.1:8000/health
 ```
 
-The endpoint returns `{"status": "ok"}`. The server reads `APP_HOST` and `APP_PORT` from the environment. See `.env.example` for defaults. The scaffold has no third-party dependencies.
+The endpoint returns `{"status": "ok"}`. The server reads `APP_HOST` and `APP_PORT` from the environment. See `.env.example` for defaults.
+
+## Draw the left ear-to-hip line on a recording
+
+With `ffmpeg` and `ffprobe` installed, run these commands from the repository root.
+On Ubuntu or WSL, MediaPipe may also require the `libgles2` system package.
+
+```sh
+mkdir -p input output
+python3 -m pip install -r requirements.txt
+curl -fL https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task -o data/pose_landmarker_full.task
+```
+
+Place your recording at `input/sample.MP4`, then run:
+
+```sh
+python3 -m app.analysis.pose_tracker --model data/pose_landmarker_full.task
+```
+
+The command reads `input/sample.MP4` and writes a silent replay to
+`output/sample-pose.mp4`. It draws a cyan line between the golfer's left ear and
+left hip when MediaPipe reports both landmarks with sufficient visibility.
+Pass a different source as a positional argument or choose a new output path
+with `--output`.
 
 ## Connect a GoPro over USB
 
@@ -89,4 +112,4 @@ command exits with an error if the camera does not respond as expected.
 | `data/` | Local recordings and generated data |
 | `tests/` | Automated tests |
 
-The health endpoint and GoPro USB connection check are implemented. Video capture, analysis, storage, and frontend are scaffolded for future implementation.
+The health endpoint, GoPro USB connection check, video file capture, and pose overlay are implemented. Live video capture, other analysis, storage, and frontend are scaffolded for future implementation.
