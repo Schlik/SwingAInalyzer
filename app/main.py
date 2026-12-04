@@ -1,20 +1,26 @@
-"""Run the local development server."""
+"""Run the local Swing Analyzer application."""
 
 import os
-from http.server import ThreadingHTTPServer
 
-from app.api.routes import RequestHandler
+from nicegui import app, ui
+
+from app.api.routes import health
+from app.frontend.dashboard import dashboard
 
 
 def main():
-    host = os.getenv("APP_HOST", "127.0.0.1")
-    port = int(os.getenv("APP_PORT", "8000"))
-    with ThreadingHTTPServer((host, port), RequestHandler) as server:
-        try:
-            server.serve_forever()
-        except KeyboardInterrupt:
-            pass
+    app.get('/health')(health)
+    ui.run(
+        dashboard,
+        host=os.getenv('APP_HOST', '127.0.0.1'),
+        port=int(os.getenv('APP_PORT', '8000')),
+        title='Swing Analyzer',
+        native=True,
+        window_size=(1280, 920),
+        dark=True,
+        reload=False,
+    )
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()

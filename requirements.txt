@@ -1,3 +1,4 @@
 mediapipe
 numpy
 opencv-contrib-python
+nicegui[native]>=3,<4

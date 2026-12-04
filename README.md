@@ -44,11 +44,26 @@ A Python project scaffold for capturing golf swings, analyzing movement, and sto
 
 ## Run locally
 
-From the repository root, start the development server with Python 3.
+From the repository root, install the dependencies and start the app with Python 3.
 
 ```sh
+python3 -m pip install -r requirements.txt
 python3 -m app.main
 ```
+
+Swing Analyzer opens in its own desktop window. On Linux, native mode needs a
+compatible system webview. See the [NiceGUI native mode setup](https://nicegui.io/documentation/section_configuration_deployment#native-mode).
+For a Qt-based setup on Ubuntu or WSL, install the Qt system libraries and
+Python bindings before launching:
+
+```sh
+sudo apt install libnspr4 libnss3 libxkbfile1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-util1 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-xkb1
+python3 -m pip install 'pywebview[qt]>=6,<7'
+```
+
+The GUI shows an empty video area and a sample timeline. Video loading, playback, processing,
+and export controls are placeholders. Edit `app/frontend/dashboard.py` for
+the controls and labels, and `app/frontend/dashboard.css` for the layout and colors.
 
 In another terminal, check that the server is running.
 
@@ -129,9 +144,9 @@ command exits with an error if the camera does not respond as expected.
 | `app/storage/` | Database and video storage |
 | `app/api/` | HTTP routes |
 | `app/main.py` | Local server entry point |
-| `app/frontend/` | Planned NiceGUI interface for loading videos and running swing detection |
+| `app/frontend/` | NiceGUI layout and assets for the swing analyzer |
 | `config/` | Application configuration files |
 | `data/` | Local recordings and generated data |
 | `tests/` | Automated tests |
 
-The health endpoint, GoPro USB connection check, video file capture, pose overlay, and swing trimming are implemented. Live video capture, other analysis, storage, and frontend are scaffolded for future implementation.
+The health endpoint, GoPro USB connection check, video file capture, pose overlay, and swing trimming are implemented. The NiceGUI preview provides the layout for future video loading and analysis. Live video capture, other analysis, and storage are scaffolded for future implementation.
