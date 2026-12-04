@@ -129,7 +129,7 @@ command exits with an error if the camera does not respond as expected.
 | `app/storage/` | Database and video storage |
 | `app/api/` | HTTP routes |
 | `app/main.py` | Local server entry point |
-| `frontend/` | Frontend code |
+| `app/frontend/` | Planned NiceGUI interface for loading videos and running swing detection |
 | `config/` | Application configuration files |
 | `data/` | Local recordings and generated data |
 | `tests/` | Automated tests |
