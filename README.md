@@ -81,6 +81,28 @@ left hip when MediaPipe reports both landmarks with sufficient visibility.
 Pass a different source as a positional argument or choose a new output path
 with `--output`.
 
+## Trim a recording to its swings
+
+Use the same FFmpeg and MediaPipe setup as the pose overlay. The detector prints
+the selected ranges in seconds and exports them to `output/trimmed-session.mp4`.
+
+```sh
+python3 -m app.analysis.swing_detector input/session.mp4
+```
+
+Add `--preview` to review the suggested ranges before exporting. Pass the ranges
+you want to keep in chronological order. The command joins them into a new MP4
+and keeps the recording's audio when present.
+
+```sh
+python3 -m app.analysis.swing_detector input/session.mp4 \
+  --range 25.9-30.1 --range 45.4-49.7
+```
+
+Use `--output` to choose a different destination. The suggestions are based on
+pose and can miss swings when wrists are obscured
+or include a full practice swing. Explicit ranges require only FFmpeg and ffprobe.
+
 ## Connect a GoPro over USB
 
 Use a GoPro model and firmware that support USB command and control. Check the
@@ -112,4 +134,4 @@ command exits with an error if the camera does not respond as expected.
 | `data/` | Local recordings and generated data |
 | `tests/` | Automated tests |
 
-The health endpoint, GoPro USB connection check, video file capture, and pose overlay are implemented. Live video capture, other analysis, storage, and frontend are scaffolded for future implementation.
+The health endpoint, GoPro USB connection check, video file capture, pose overlay, and swing trimming are implemented. Live video capture, other analysis, storage, and frontend are scaffolded for future implementation.

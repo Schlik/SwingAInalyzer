@@ -35,6 +35,11 @@ class PoseTracker:
     def close(self) -> None:
         self.landmarker.close()
 
+    def detect(self, rgb: np.ndarray, timestamp_ms: int):
+        """Return the MediaPipe result for an RGB image at the given time."""
+        image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+        return self.landmarker.detect_for_video(image, timestamp_ms)
+
     def draw(self, frame: VideoFrame) -> VideoFrame:
         """Return the frame with a line when both landmarks are visible."""
         rgb = np.frombuffer(frame.pixels, dtype=np.uint8).reshape(
@@ -48,9 +53,8 @@ class PoseTracker:
                 (max(1, round(frame.width * scale)), max(1, round(frame.height * scale))),
                 interpolation=cv2.INTER_AREA,
             )
-        image = mp.Image(image_format=mp.ImageFormat.SRGB, data=model_rgb)
         timestamp_ms = round(1000 * frame.index / self.frame_rate)
-        result = self.landmarker.detect_for_video(image, timestamp_ms)
+        result = self.detect(model_rgb, timestamp_ms)
         if not result.pose_landmarks:
             return frame
 
