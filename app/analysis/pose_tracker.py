@@ -40,7 +40,7 @@ class PoseTracker:
         image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
         return self.landmarker.detect_for_video(image, timestamp_ms)
 
-    def draw(self, frame: VideoFrame) -> VideoFrame:
+    def draw_spine_angle(self, frame: VideoFrame) -> VideoFrame:
         """Return the frame with a line when both landmarks are visible."""
         rgb = np.frombuffer(frame.pixels, dtype=np.uint8).reshape(
             frame.height, frame.width, 3
@@ -80,8 +80,10 @@ class PoseTracker:
         return VideoFrame(frame.index, frame.width, frame.height, annotated.tobytes())
 
 
-def annotate_video(source: Path, destination: Path, model: Path) -> tuple[int, int]:
-    """Write a silent, constant-frame-rate MP4 and return frame and overlay counts."""
+def annotate_video(
+    source: Path, destination: Path, model: Path, *, preserve_audio: bool = False
+) -> tuple[int, int]:
+    """Write a constant-frame-rate MP4 and return frame and overlay counts."""
     if destination.exists():
         raise FileExistsError(f"Output already exists: {destination}")
     rate = subprocess.check_output(
@@ -104,6 +106,14 @@ def annotate_video(source: Path, destination: Path, model: Path) -> tuple[int, i
             raise ValueError(f"No frames decoded from {source}")
         encoded = Path(temp_dir) / "annotated.mp4"
         counts = _encode_overlay(first, frames, tracker, encoded)
+        if preserve_audio:
+            with_audio = Path(temp_dir) / "annotated-audio.mp4"
+            subprocess.run([
+                "ffmpeg", "-nostdin", "-v", "error", "-i", str(encoded), "-i", str(source),
+                "-map", "0:v:0", "-map", "1:a:0?", "-c:v", "copy", "-c:a", "aac",
+                "-movflags", "+faststart", str(with_audio),
+            ], check=True)
+            encoded = with_audio
         destination.hardlink_to(encoded)
         return counts
 
@@ -129,7 +139,7 @@ def _encode_overlay(
         count = drawn = 0
         try:
             for frame in chain((first,), frames):
-                annotated = tracker.draw(frame)
+                annotated = tracker.draw_spine_angle(frame)
                 encoder.stdin.write(annotated.pixels)
                 count += 1
                 drawn += annotated is not frame

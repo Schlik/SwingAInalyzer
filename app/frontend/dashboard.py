@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from functools import partial
 from mimetypes import guess_type
 from pathlib import Path
 
@@ -15,12 +16,15 @@ PROJECT_DIRECTORY = DIRECTORY.parents[1]
 INPUT_DIRECTORY = PROJECT_DIRECTORY / 'input'
 CLIP_DIRECTORY = PROJECT_DIRECTORY / 'output' / 'clips'
 LOGGER = logging.getLogger(__name__)
-PROCESSING_OPTIONS = (
-    'Extract action segments',
-    'Pose landmarks',
-    'Swing plane',
-    'Track club shaft',
-)
+
+
+def annotate_spine_clip(source: Path, model: Path) -> Path:
+    from app.analysis.pose_tracker import annotate_video
+
+    destination = source.with_name(f'{source.stem}-spine-angle.mp4')
+    if not destination.is_file():
+        annotate_video(source, destination, model, preserve_audio=True)
+    return destination
 
 
 async def show_input_files() -> Path | None:
@@ -66,11 +70,16 @@ def dashboard():
     ui.add_css((DIRECTORY / 'dashboard.css').read_text(encoding='utf-8'))
     ui.colors(primary='#2563eb', positive='#22c55e')
     recording = None
-    clip_players = []
+    selected_clip = None
+    has_selected_clip = False
+    clip_players = {}
+    processing_clips = set()
+    overlay_lock = asyncio.Lock()
 
-    def show_player_script(target, *, play=False):
+    def show_player_script(target, *, play=False, emit_selection=False):
         # Start clip playback inside the browser's click handler.
         playback = 'video.play().catch(() => {});' if play else ''
+        selection = 'emit();' if emit_selection else ''
         return f"""() => {{
             const video = getHtmlElement({target.id});
             for (const other of video.parentElement.querySelectorAll('video')) {{
@@ -78,10 +87,61 @@ def dashboard():
                 if (other !== video) other.pause();
             }}
             {playback}
+            {selection}
         }}"""
 
+    def update_processing_controls():
+        busy = selected_clip in processing_clips
+        apply_button.set_enabled(selected_clip is not None and spine_angle.value and not busy)
+        overlay_status.set_visibility(busy)
+
+    def select_original():
+        nonlocal selected_clip
+        selected_clip = None
+        update_processing_controls()
+
+    async def apply_processing():
+        source = selected_clip
+        if source is None or not spine_angle.value or source in processing_clips:
+            return
+        clip_player = clip_players[source]
+        processing_clips.add(source)
+        update_processing_controls()
+        try:
+            async with overlay_lock:
+                if selected_clip != source or not spine_angle.value:
+                    return
+                annotated = await run.io_bound(annotate_spine_clip, source, PROJECT_DIRECTORY / DEFAULT_MODEL)
+            if annotated is not None and selected_clip == source and spine_angle.value and not clip_player.is_deleted:
+                clip_player.set_source(annotated)
+        except Exception:
+            LOGGER.exception('Spine angle processing failed')
+            if selected_clip == source:
+                ui.notify('Could not draw the spine angle for this clip.', type='negative')
+        finally:
+            processing_clips.discard(source)
+            update_processing_controls()
+
+    async def select_clip(source: Path):
+        nonlocal selected_clip, has_selected_clip
+        if source not in clip_players:
+            return
+        auto_process = has_selected_clip and selected_clip != source and spine_angle.value
+        selected_clip = source
+        has_selected_clip = True
+        if not spine_angle.value:
+            clip_players[source].set_source(source)
+        update_processing_controls()
+        if auto_process:
+            await apply_processing()
+
+    def change_spine_angle():
+        if not spine_angle.value and selected_clip is not None:
+            clip_players[selected_clip].set_source(selected_clip)
+        update_processing_controls()
+
     async def open_video():
-        nonlocal recording
+        nonlocal recording, has_selected_clip
         source = await show_input_files()
         if source is None:
             return
@@ -89,13 +149,16 @@ def dashboard():
         if not source.is_file() or not (media_type or '').startswith('video/'):
             ui.notify('Select an available video file.', type='warning')
             return
+        select_original()
         if recording != source:
             recording = source
+            has_selected_clip = False
             clip_list.clear()
-            for clip_player in clip_players:
+            for clip_player in clip_players.values():
                 clip_player.delete()
             clip_players.clear()
             clip_list.set_visibility(False)
+            processing.set_visibility(False)
             detection_status.set_visibility(False)
             detect_swings.disable()
             detect_swings.set_visibility(True)
@@ -145,17 +208,23 @@ def dashboard():
         clip_list.set_visibility(True)
         with clip_list:
             ui.button('Original video').props('outline no-caps').on(
-                'click', js_handler=show_player_script(player)
+                'click', select_original, js_handler=show_player_script(player, emit_selection=True)
             )
             for index, clip in enumerate(clips, start=1):
                 with video_preview:
                     clip_player = ui.video(clip.path).classes('video-player').props('hidden preload=none')
-                    clip_players.append(clip_player)
+                    clip_player.on('loadeddata', js_handler="""(event) => {
+                        const video = event.target;
+                        if (!video.hidden) video.play().catch(() => {});
+                    }""")
+                    clip_players[clip.path] = clip_player
                 ui.button(
                     f'Swing {index} · {clip.start:.1f}–{clip.end:.1f} s',
                 ).props('unelevated no-caps').on(
-                    'click', js_handler=show_player_script(clip_player, play=True)
+                    'click', partial(select_clip, clip.path),
+                    js_handler=show_player_script(clip_player, play=True, emit_selection=True),
                 )
+        processing.set_visibility(True)
 
     with ui.element('main').classes('analyzer'):
         with ui.element('header').classes('analyzer-header'):
@@ -178,34 +247,36 @@ def dashboard():
 
             with ui.element('section').classes('video-pane'):
                 with ui.element('div').classes('preview-space'):
-                    with ui.element('div').classes('video-preview') as video_preview:
-                        player = ui.video('').classes('video-player')
-                        player.set_visibility(False)
-                with ui.element('div').classes('transport') as transport:
-                    for icon, label in (
-                        ('skip_previous', 'Previous clip'),
-                        ('fast_rewind', 'Rewind'),
-                        ('play_circle_outline', 'Play'),
-                        ('fast_forward', 'Fast forward'),
-                        ('skip_next', 'Next clip'),
-                    ):
-                        ui.button(icon=icon).props(
-                            f'flat round dense color="white" aria-label="{label}" disable'
-                        )
-                    ui.label('02:14 / 08:32').classes('muted')
+                    with ui.element('div').classes('video-frame'):
+                        with ui.element('div').classes('video-preview') as video_preview:
+                            player = ui.video('').classes('video-player')
+                            player.set_visibility(False)
+                        with ui.element('div').classes('transport') as transport:
+                            for icon, label in (
+                                ('skip_previous', 'Previous clip'),
+                                ('fast_rewind', 'Rewind'),
+                                ('play_circle_outline', 'Play'),
+                                ('fast_forward', 'Fast forward'),
+                                ('skip_next', 'Next clip'),
+                            ):
+                                ui.button(icon=icon).props(
+                                    f'flat round dense color="white" aria-label="{label}" disable'
+                                )
+                            ui.label('02:14 / 08:32').classes('muted')
 
-        with ui.element('section').classes('processing'):
+        with ui.element('section').classes('processing') as processing:
             ui.label('Video processing').classes('section-title')
-            with ui.element('div').classes('processing-options'):
-                for index, option in enumerate(PROCESSING_OPTIONS):
-                    ui.checkbox(option, value=index == 0).props('dense color=positive')
             with ui.element('div').classes('processing-controls'):
-                with ui.element('div').classes('motion-sensitivity'):
-                    ui.label('Motion sensitivity').classes('muted')
-                    ui.slider(min=0, max=100, value=60).props(
-                        'color=blue-grey-5 aria-label="Motion sensitivity"'
-                    )
-                ui.button('Apply processing').props('unelevated no-caps disable').classes('apply')
+                spine_angle = ui.checkbox(
+                    'Draw Spine Angle', on_change=change_spine_angle
+                ).props('dense color=positive')
+                apply_button = ui.button('Apply processing', on_click=apply_processing).props(
+                    'unelevated no-caps'
+                ).classes('apply')
+                apply_button.disable()
+                overlay_status = ui.label('Drawing spine angle…').classes('muted')
+                overlay_status.set_visibility(False)
+        processing.set_visibility(False)
 
         with ui.element('footer').classes('analyzer-footer'):
             open_button = ui.button(

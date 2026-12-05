@@ -67,7 +67,10 @@ GTK, HEVC recordings may need `sudo apt install gstreamer1.0-libav`.
 After the video loads, choose **Detect Swings in Video** to create a separate
 MP4 for each detected swing under `output/clips/`. Select a clip in the left sidebar
 to play it in the video pane. Detection uses the FFmpeg and pose model setup
-described below. The other processing and export controls are placeholders.
+described below. Select a clip, check **Draw Spine Angle**, and click
+**Apply processing** to draw the ear-to-hip line on that clip. With the box
+checked, selecting another clip applies the overlay automatically. The export
+controls are placeholders.
 Edit `app/frontend/dashboard.py` for the controls and labels, and
 `app/frontend/dashboard.css` for the layout and colors.
 
