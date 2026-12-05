@@ -1,21 +1,26 @@
 """NiceGUI layout for the swing analyzer preview."""
 
+import asyncio
+import logging
+from mimetypes import guess_type
 from pathlib import Path
 
-from nicegui import ui
+from nicegui import run, ui
+
+from app.analysis.swing_detector import ANALYSIS_PERCENT, DEFAULT_MODEL, detect_clips
 
 
 DIRECTORY = Path(__file__).parent
-INPUT_DIRECTORY = DIRECTORY.parents[1] / 'input'
+PROJECT_DIRECTORY = DIRECTORY.parents[1]
+INPUT_DIRECTORY = PROJECT_DIRECTORY / 'input'
+CLIP_DIRECTORY = PROJECT_DIRECTORY / 'output' / 'clips'
+LOGGER = logging.getLogger(__name__)
 PROCESSING_OPTIONS = (
     'Extract action segments',
     'Pose landmarks',
     'Swing plane',
     'Track club shaft',
 )
-# Start and width of each sample clip, as percentages of the timeline.
-SAMPLE_SEGMENTS = ((5, 5), (18, 7), (31, 5), (45, 8), (62, 7), (77, 5), (90, 7))
-TIME_MARKS = ('0:00', '2:00', '4:00', '6:00', '8:32')
 
 
 async def show_input_files() -> Path | None:
@@ -40,7 +45,10 @@ async def show_input_files() -> Path | None:
             ui.button('Cancel', on_click=lambda: dialog.submit(None)).props('flat no-caps')
             if files:
                 ok = ui.button(
-                    'OK', on_click=lambda: dialog.submit(INPUT_DIRECTORY / selection.value)
+                    'OK',
+                    on_click=lambda: dialog.submit(
+                        INPUT_DIRECTORY / selection.value if selection.value in files else None
+                    ),
                 )
                 ok.disable()
                 ok.bind_enabled_from(selection, 'value', backward=bool)
@@ -57,6 +65,97 @@ async def show_input_files() -> Path | None:
 def dashboard():
     ui.add_css((DIRECTORY / 'dashboard.css').read_text(encoding='utf-8'))
     ui.colors(primary='#2563eb', positive='#22c55e')
+    recording = None
+    clip_players = []
+
+    def show_player_script(target, *, play=False):
+        # Start clip playback inside the browser's click handler.
+        playback = 'video.play().catch(() => {});' if play else ''
+        return f"""() => {{
+            const video = getHtmlElement({target.id});
+            for (const other of video.parentElement.querySelectorAll('video')) {{
+                other.hidden = other !== video;
+                if (other !== video) other.pause();
+            }}
+            {playback}
+        }}"""
+
+    async def open_video():
+        nonlocal recording
+        source = await show_input_files()
+        if source is None:
+            return
+        media_type, _ = guess_type(source.name)
+        if not source.is_file() or not (media_type or '').startswith('video/'):
+            ui.notify('Select an available video file.', type='warning')
+            return
+        if recording != source:
+            recording = source
+            clip_list.clear()
+            for clip_player in clip_players:
+                clip_player.delete()
+            clip_players.clear()
+            clip_list.set_visibility(False)
+            detection_status.set_visibility(False)
+            detect_swings.disable()
+            detect_swings.set_visibility(True)
+        player.set_source(source)
+        player.set_visibility(True)
+        transport.set_visibility(False)
+        ui.run_javascript(f'({show_player_script(player)})()')
+
+    async def process_swings():
+        if recording is None or not detect_swings.enabled:
+            return
+        source = recording
+        detect_swings.disable()
+        detect_swings.set_visibility(False)
+        open_button.disable()
+        loop = asyncio.get_running_loop()
+
+        def update_progress(percent: int):
+            if progress_bar.is_deleted:
+                return
+            phase = 'Detecting swings' if percent < ANALYSIS_PERCENT else 'Exporting clips'
+            detection_status.set_text(f'{phase}… {percent}%')
+            progress_bar.set_value(percent / 100)
+
+        update_progress(0)
+        detection_status.set_visibility(True)
+        progress_bar.set_visibility(True)
+        try:
+            clips = await run.io_bound(
+                detect_clips, source, CLIP_DIRECTORY, PROJECT_DIRECTORY / DEFAULT_MODEL,
+                on_progress=lambda percent: loop.call_soon_threadsafe(update_progress, percent),
+            )
+        except Exception as error:
+            LOGGER.exception('Swing detection failed')
+            detection_status.set_text(f'Swing detection failed: {error}')
+            detect_swings.set_visibility(True)
+            detect_swings.enable()
+            return
+        finally:
+            progress_bar.set_visibility(False)
+            open_button.enable()
+
+        if not clips:
+            detection_status.set_text('No swings detected.')
+            return
+        detection_status.set_visibility(False)
+        clip_list.set_visibility(True)
+        with clip_list:
+            ui.button('Original video').props('outline no-caps').on(
+                'click', js_handler=show_player_script(player)
+            )
+            for index, clip in enumerate(clips, start=1):
+                with video_preview:
+                    clip_player = ui.video(clip.path).classes('video-player').props('hidden preload=none')
+                    clip_players.append(clip_player)
+                ui.button(
+                    f'Swing {index} · {clip.start:.1f}–{clip.end:.1f} s',
+                ).props('unelevated no-caps').on(
+                    'click', js_handler=show_player_script(clip_player, play=True)
+                )
 
     with ui.element('main').classes('analyzer'):
         with ui.element('header').classes('analyzer-header'):
@@ -64,10 +163,25 @@ def dashboard():
             ui.label('Swing Analyzer').classes('app-title')
 
         with ui.element('div').classes('workspace'):
+            with ui.element('section').classes('swing-clips'):
+                ui.label('Swing Detected Clips').classes('section-title')
+                detect_swings = ui.button('Detect Swings in Video', on_click=process_swings).props(
+                    'unelevated no-caps'
+                ).classes('detect-swings')
+                detect_swings.disable()
+                detection_status = ui.label().classes('muted')
+                detection_status.set_visibility(False)
+                progress_bar = ui.linear_progress(show_value=False, size='8px').classes('w-full').props('rounded')
+                progress_bar.set_visibility(False)
+                clip_list = ui.column().classes('clip-list')
+                clip_list.set_visibility(False)
+
             with ui.element('section').classes('video-pane'):
                 with ui.element('div').classes('preview-space'):
-                    ui.element('div').classes('video-preview')
-                with ui.element('div').classes('transport'):
+                    with ui.element('div').classes('video-preview') as video_preview:
+                        player = ui.video('').classes('video-player')
+                        player.set_visibility(False)
+                with ui.element('div').classes('transport') as transport:
                     for icon, label in (
                         ('skip_previous', 'Previous clip'),
                         ('fast_rewind', 'Rewind'),
@@ -80,35 +194,37 @@ def dashboard():
                         )
                     ui.label('02:14 / 08:32').classes('muted')
 
-            with ui.element('section').classes('processing'):
-                ui.label('Video processing').classes('section-title processing-title')
+        with ui.element('section').classes('processing'):
+            ui.label('Video processing').classes('section-title')
+            with ui.element('div').classes('processing-options'):
                 for index, option in enumerate(PROCESSING_OPTIONS):
                     ui.checkbox(option, value=index == 0).props('dense color=positive')
-                ui.label('Motion sensitivity').classes('muted')
-                ui.slider(min=0, max=100, value=60).props(
-                    'color=blue-grey-5 aria-label="Motion sensitivity"'
-                )
+            with ui.element('div').classes('processing-controls'):
+                with ui.element('div').classes('motion-sensitivity'):
+                    ui.label('Motion sensitivity').classes('muted')
+                    ui.slider(min=0, max=100, value=60).props(
+                        'color=blue-grey-5 aria-label="Motion sensitivity"'
+                    )
                 ui.button('Apply processing').props('unelevated no-caps disable').classes('apply')
 
-        with ui.element('section').classes('timeline'):
-            ui.label('Video timeline').classes('section-title')
-            with ui.element('div').classes('timeline-track'):
-                for number, (start, width) in enumerate(SAMPLE_SEGMENTS, start=1):
-                    ui.label(str(number)).classes('segment').style(
-                        f'left: {start}%; width: {width}%'
-                    )
-                ui.element('div').classes('playhead')
-            with ui.element('div').classes('timeline-times'):
-                for time in TIME_MARKS:
-                    ui.label(time)
-            with ui.element('div').classes('timeline-legend muted'):
-                ui.label('Detected action').classes('segment-key')
-                ui.label(f'{len(SAMPLE_SEGMENTS)} sample segments')
-
         with ui.element('footer').classes('analyzer-footer'):
-            ui.button(
-                'Open Video', on_click=show_input_files
+            open_button = ui.button(
+                'Open Video', on_click=open_video
             ).props('outline no-caps color="white"')
             with ui.element('div').classes('exports'):
                 ui.button('Export clips').props('outline no-caps color="white" disable')
                 ui.button('Export combined video').props('outline no-caps color="white" disable')
+
+    def handle_video_error():
+        detect_swings.disable()
+        ui.notify(
+            'The video could not be played. Check that its codec is supported.',
+            type='warning',
+        )
+
+    def handle_video_loaded():
+        if detect_swings.visible and player.source == recording:
+            detect_swings.enable()
+
+    player.on('loadeddata', handle_video_loaded, args=[])
+    player.on('error', handle_video_error, args=[])

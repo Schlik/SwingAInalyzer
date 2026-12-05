@@ -61,9 +61,15 @@ sudo apt install libnspr4 libnss3 libxkbfile1 libxkbcommon-x11-0 libxcb-cursor0 
 python3 -m pip install 'pywebview[qt]>=6,<7'
 ```
 
-The GUI shows an empty video area and a sample timeline. Video loading, playback, processing,
-and export controls are placeholders. Edit `app/frontend/dashboard.py` for
-the controls and labels, and `app/frontend/dashboard.css` for the layout and colors.
+Use **Open Video** to select a recording from `input/` and play it in the video
+pane. Playback depends on the desktop webview's codecs. On Ubuntu or WSL with
+GTK, HEVC recordings may need `sudo apt install gstreamer1.0-libav`.
+After the video loads, choose **Detect Swings in Video** to create a separate
+MP4 for each detected swing under `output/clips/`. Select a clip in the left sidebar
+to play it in the video pane. Detection uses the FFmpeg and pose model setup
+described below. The other processing and export controls are placeholders.
+Edit `app/frontend/dashboard.py` for the controls and labels, and
+`app/frontend/dashboard.css` for the layout and colors.
 
 In another terminal, check that the server is running.
 
@@ -149,4 +155,4 @@ command exits with an error if the camera does not respond as expected.
 | `data/` | Local recordings and generated data |
 | `tests/` | Automated tests |
 
-The health endpoint, GoPro USB connection check, video file capture, pose overlay, and swing trimming are implemented. The NiceGUI preview provides the layout for future video loading and analysis. Live video capture, other analysis, and storage are scaffolded for future implementation.
+The health endpoint, GoPro USB connection check, video file capture, pose overlay, and swing trimming are implemented. The NiceGUI dashboard opens and plays local recordings. Live video capture, other analysis, and storage are scaffolded for future implementation.

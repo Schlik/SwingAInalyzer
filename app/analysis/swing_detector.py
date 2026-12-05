@@ -5,9 +5,12 @@ from __future__ import annotations
 import argparse
 import math
 import subprocess
+from collections.abc import Callable
 from contextlib import closing
+from dataclasses import dataclass
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from shutil import rmtree
+from tempfile import TemporaryDirectory, mkdtemp
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -16,9 +19,19 @@ if TYPE_CHECKING:
 SAMPLE_RATE = 20
 SAMPLE_SIZE = 480
 DEFAULT_MODEL = Path("data/pose_landmarker_full.task")
+ANALYSIS_PERCENT = 80
 
 
-def sample_pose(source: Path, model: Path) -> NDArray:
+@dataclass(frozen=True)
+class SwingClip:
+    path: Path
+    start: float
+    end: float
+
+
+def sample_pose(
+    source: Path, model: Path, *, on_frame: Callable[[int], None] | None = None
+) -> NDArray:
     """Sample wrists relative to the hips, in units of torso length."""
     import numpy as np
 
@@ -58,6 +71,8 @@ def sample_pose(source: Path, model: Path) -> NDArray:
                             wrist = np.mean([(point.x, point.y) for point in wrists], axis=0)
                             position = (wrist - hip) / length
                 positions.append(position)
+                if on_frame is not None:
+                    on_frame(len(positions))
             if decoder.wait():
                 raise RuntimeError("FFmpeg failed to decode the recording")
         finally:
@@ -93,14 +108,18 @@ def suggest_ranges(positions: NDArray) -> list[tuple[float, float]]:
     return ranges
 
 
+def video_duration(source: Path) -> float:
+    return float(subprocess.check_output([
+        "ffprobe", "-v", "error", "-show_entries", "format=duration",
+        "-of", "csv=p=0", str(source),
+    ]))
+
+
 def export_ranges(
     source: Path, destination: Path, ranges: list[tuple[float, float]]
 ) -> None:
     """Encode selected ranges and concatenate them in source order."""
-    duration = float(subprocess.check_output([
-        "ffprobe", "-v", "error", "-show_entries", "format=duration",
-        "-of", "csv=p=0", str(source),
-    ]))
+    duration = video_duration(source)
     previous_end = 0
     for start, end in ranges:
         if not (math.isfinite(start) and previous_end <= start < end <= duration):
@@ -131,6 +150,58 @@ def export_ranges(
             "-i", str(manifest), "-c", "copy", "-movflags", "+faststart", str(result),
         ], check=True)
         destination.hardlink_to(result)
+
+
+def detect_clips(
+    source: Path,
+    output: Path,
+    model: Path = DEFAULT_MODEL,
+    *,
+    on_progress: Callable[[int], None] | None = None,
+) -> list[SwingClip]:
+    """Detect swings and export each one as a separate MP4."""
+    if not model.is_file():
+        raise FileNotFoundError(f"Pose model not found: {model}")
+    last_percent = -1
+
+    def report(percent: int) -> None:
+        nonlocal last_percent
+        if on_progress is not None and percent > last_percent:
+            on_progress(percent)
+            last_percent = percent
+
+    on_frame = None
+    if on_progress is not None:
+        duration = video_duration(source)
+        if not math.isfinite(duration) or duration <= 0:
+            raise ValueError(f"Cannot determine video duration: {source}")
+        expected_frames = duration * SAMPLE_RATE
+
+        def report_frame(frames: int) -> None:
+            report(min(ANALYSIS_PERCENT - 1, int(ANALYSIS_PERCENT * frames / expected_frames)))
+
+        on_frame = report_frame
+
+    report(0)
+    ranges = suggest_ranges(sample_pose(source, model, on_frame=on_frame))
+    if not ranges:
+        report(100)
+        return []
+
+    report(ANALYSIS_PERCENT)
+    output.mkdir(parents=True, exist_ok=True)
+    batch = Path(mkdtemp(prefix="swings-", dir=output))
+    clips = []
+    try:
+        for index, (start, end) in enumerate(ranges, start=1):
+            path = batch / f"swing-{index:03d}.mp4"
+            export_ranges(source, path, [(start, end)])
+            clips.append(SwingClip(path, start, end))
+            report(ANALYSIS_PERCENT + (100 - ANALYSIS_PERCENT) * index // len(ranges))
+    except Exception:
+        rmtree(batch, ignore_errors=True)
+        raise
+    return clips
 
 
 def parse_range(value: str) -> tuple[float, float]:
